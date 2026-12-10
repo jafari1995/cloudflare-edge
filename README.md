@@ -16,7 +16,7 @@ Optional Bearer authentication and custom upstream headers require **`0.1.2` or 
 2. **Choose the public hostname.** Leave it blank for a `workers.dev` address, or [use your own domain](#use-your-own-domain).
 3. **Enter the upstream HTTPS URL.** Include its base path if it has one, such as `https://api.example.com/v2`.
 4. **Allow callers by IP.** Enter their public IPv4 or IPv6 addresses or CIDR ranges, separated by commas.
-5. **Configure upstream authentication.** Enter your Bearer token. With `0.1.2` or later, you can leave it blank and [add upstream headers](#upstream-authentication-and-headers) as needed.
+5. **Configure upstream authentication.** Enter your Bearer token. With `0.1.2` or later, you can leave it blank and press Enter to skip Bearer auth, then [add upstream headers](#upstream-authentication-and-headers) as needed.
 6. **Set the relay token.** Leave this prompt blank to generate a caller token, or enter your existing one. Save the generated token when the CLI displays it.
 7. **Confirm the deployment.** Type `yes` and press Enter. Wrangler uses your Cloudflare session or opens your browser to sign in. It prints the Worker URL after deploying.
 

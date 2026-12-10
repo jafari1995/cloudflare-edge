@@ -97,7 +97,7 @@ async function askForDeployment(dryRun, controller) {
     if (domain) config.routes = [{ pattern: domain, custom_domain: true }];
     if (dryRun) return { config };
 
-    const apiKey = await ask('Upstream Bearer API key (leave blank to skip): ',
+    const apiKey = await ask('Upstream Bearer API key (leave blank and press Enter to skip): ',
       (value) => value === '' || validToken(value),
       'Enter a token using printable ASCII characters without spaces.', true);
     const authMode = apiKey ? 'bearer' : 'none';
