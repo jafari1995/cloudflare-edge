@@ -11,7 +11,7 @@ Use Node.js 22.12 or later and run the command in an interactive terminal. Have 
 ## Set up and deploy
 
 1. **Name the Worker.** Choose a new name for a new relay, or use the existing name to update a relay.
-2. **Choose the public hostname.** Leave it blank for a `workers.dev` address, or enter a custom hostname such as `relay.example.com`. The domain must be active in the Cloudflare account you deploy to, and the hostname must be free of conflicting DNS records. Cloudflare provisions the DNS record and TLS certificate for the custom domain. [Cloudflare Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
+2. **Choose the public hostname.** Leave it blank for a `workers.dev` address, or [use your own domain](#use-your-own-domain).
 3. **Enter the upstream HTTPS URL.** Include its base path if it has one, such as `https://api.example.com/v2`.
 4. **Allow callers by IP.** Enter their public IPv4 or IPv6 addresses or CIDR ranges, separated by commas.
 5. **Set the credentials.** Enter the upstream API key. Leave the relay token blank to generate one, or enter your existing token to keep your callers working. Both prompts hide typed credentials. Save the generated relay token when the CLI displays it.
@@ -21,6 +21,25 @@ To validate your settings and build the Worker without entering credentials or s
 
 ```sh
 npx cloudflare-edge --dry-run
+```
+
+## Use your own domain
+
+Run `npx cloudflare-edge` and enter a hostname at the custom-domain prompt. Use the hostname by itself, without `https://`, a port, a path, or a wildcard.
+
+```text
+Custom domain (leave blank for workers.dev): relay.example.com
+```
+
+The domain must belong to an active Cloudflare zone in the account you deploy to. For a new binding, choose a hostname with no conflicting DNS record. Cloudflare rejects a Custom Domain if the hostname already has a CNAME record. [Cloudflare Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
+
+Wrangler binds the hostname to your Worker and disables its `workers.dev` address for that deployment. Cloudflare provisions the DNS record and TLS certificate. When redeploying, enter the custom hostname again to keep using it.
+
+Once the hostname is active, test it from an allowlisted server.
+
+```sh
+curl 'https://relay.example.com/api/v1/items?limit=10' \
+  -H 'X-Proxy-Token: YOUR_RELAY_TOKEN'
 ```
 
 ## Call your relay
