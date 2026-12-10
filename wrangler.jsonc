@@ -1,0 +1,14 @@
+{
+  "$schema": "https://developers.cloudflare.com/wrangler/config-schema/wrangler.json",
+  "name": "edge-relay",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-28",
+  "workers_dev": true,
+  "keep_vars": true,
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  }
+}

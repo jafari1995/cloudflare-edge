@@ -1,0 +1,11 @@
+node_modules/
+.wrangler/
+.DS_Store
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.proxy-token
+*.pem
+*.key
+.env
+.env.*
