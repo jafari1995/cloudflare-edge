@@ -97,19 +97,25 @@ Set the following bindings in your Worker's **Settings → Variables and Secrets
 | `UPSTREAM_API_KEY` | Secret | Required in `bearer` mode and on `0.1.1`. Sent as `Authorization: Bearer <key>`. |
 | `UPSTREAM_HEADERS` | Secret | Available in `0.1.2` or later. Optional JSON object with string values, such as `{"X-API-Key":"your-key","X-Api-Version":"2026-01"}`. Set `UPSTREAM_AUTH_MODE=none` to supply a manual `Authorization` header. Use `{}` to clear the extra headers. |
 
-## Change the IP allowlist
+## Manage an existing relay
 
-For a deployed relay, run:
+Use the configuration menu in `0.1.3` or later. Run `npx cloudflare-edge@0.1.3 configure` once that version is available on npm. To use it from a [GitHub checkout](#run-from-the-github-source), run:
 
 ```sh
-npx cloudflare-edge configure
+node bin/cloudflare-edge.js configure
 ```
 
-Enter the existing Worker name, the **complete replacement list** of public caller IPs or CIDRs, your Cloudflare Account ID, and a Cloudflare API token with **Workers Scripts Write** access to that account. The token prompt hides input. The command also accepts `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` from your environment.
+Enter your Cloudflare Account ID and a Cloudflare API token with **Workers Scripts Write** access to that account. You can also set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in your environment. Choose your relay's Worker from the account list, then select a setting:
 
-After you confirm, the command deploys a new version with the updated `ALLOWED_IPS` binding. It keeps the Worker code, hostname, upstream URL, and other bindings. The latest version must already be serving 100% of traffic. [Cloudflare Worker versions API](https://developers.cloudflare.com/api/workers/versions/latest/methods/edit/)
+- **Caller IP allowlist.** Enter the complete replacement list of public IPs or CIDR ranges.
+- **Upstream HTTPS URL.** When changing the origin, enter the new API's credentials and headers so the old credentials stay with the old origin.
+- **Upstream authentication and headers.** Replace the token and header list. On Workers set up with the older Bearer-only CLI, this option replaces the Bearer key.
+- **Additional upstream headers.** Replace the list while keeping the current authentication mode and Bearer key. This option is available for Workers set up with optional upstream auth.
+- **Relay token.** Enter a new `X-Proxy-Token` value or leave it blank to generate one. Update callers to use it after the change deploys.
 
-You can also edit `ALLOWED_IPS` and the other relay settings from your Worker's **Settings → Variables and Secrets** in the Cloudflare dashboard.
+After confirmation, the CLI deploys a version with the edited bindings. The latest Worker version must already be serving 100% of traffic. [Cloudflare Worker versions API](https://developers.cloudflare.com/api/workers/versions/latest/methods/edit/)
+
+In `0.1.1` and `0.1.2`, `npx cloudflare-edge configure` asks for the Worker name and updates the IP allowlist. The Cloudflare dashboard also lets you edit the relay bindings under **Settings → Variables and Secrets**.
 
 ## Run from the GitHub source
 

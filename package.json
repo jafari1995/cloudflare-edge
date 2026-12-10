@@ -1,6 +1,6 @@
 {
   "name": "cloudflare-edge",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Set up and deploy a server-to-server HTTPS API relay on Cloudflare Workers",
   "repository": {
     "type": "git",

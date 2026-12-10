@@ -10,7 +10,7 @@ import { stderr, stdin, stdout } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { API_PREFIX, buildUpstreamUrl, isUpstreamHeaderName, isUpstreamHeaderValue, parseAllowedIps } from '../src/relay.js';
-import { updateAllowlist } from './configure.js';
+import { relayConfigurator } from './configure.js';
 
 const require = createRequire(import.meta.url);
 const usage = `Usage: npx cloudflare-edge [--dry-run]
@@ -18,10 +18,12 @@ const usage = `Usage: npx cloudflare-edge [--dry-run]
 
 Deploy an HTTPS API relay to Cloudflare Workers.
 Use --dry-run to build without signing in, entering secrets, or deploying.
-Use configure to replace the IP allowlist of an existing relay.`;
+Use configure to select an existing relay and update its settings.`;
 const workerNamePattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const accountIdPattern = /^[a-f0-9]{32}$/i;
 const validToken = (value) => /^[!-~]+$/.test(value);
+const plainText = (text) => ({ type: 'plain_text', text });
+const secretText = (text) => ({ type: 'secret_text', text });
 
 function validHostname(value) {
   if (value === '') return true;
@@ -77,14 +79,40 @@ async function withPrompts(controller, collect) {
   }
 }
 
+function askUpstreamUrl(ask) {
+  return ask('Upstream HTTPS URL (for example https://api.example.com/v2): ',
+    (value) => buildUpstreamUrl(value, API_PREFIX, '') !== null,
+    'Enter a valid HTTPS URL without credentials, a query, or a fragment.');
+}
+
+async function askUpstreamHeaders(ask, authMode) {
+  const headers = new Map();
+  for (;;) {
+    const header = (await ask('Additional upstream header name (leave blank to finish): ',
+      (value) => value === '' || (isUpstreamHeaderName(value, authMode) && !headers.has(value.toLowerCase())),
+      'Enter a unique header name. Relay and connection headers are reserved. To set Authorization manually, skip Bearer auth.')).toLowerCase();
+    if (!header) return JSON.stringify(Object.fromEntries(headers));
+    const value = await ask(`Value for ${header}: `, isUpstreamHeaderValue,
+      'Enter a single-line HTTP header value.', true);
+    headers.set(header, value);
+  }
+}
+
+async function askUpstreamAuth(ask, optional = true) {
+  const apiKey = await ask(optional ? 'Upstream Bearer API key (leave blank and press Enter to skip): ' : 'Upstream Bearer API key: ',
+    (value) => (optional && value === '') || validToken(value),
+    'Enter a token using printable ASCII characters without spaces.', true);
+  const authMode = apiKey ? 'bearer' : 'none';
+  const headers = optional ? await askUpstreamHeaders(ask, authMode) : '{}';
+  return { apiKey, authMode, headers };
+}
+
 async function askForDeployment(dryRun, controller) {
   return withPrompts(controller, async ({ ask, askWorkerName, askAllowlist, confirm }) => {
     const name = await askWorkerName();
     const domain = (await ask('Custom domain (leave blank for workers.dev): ', validHostname,
       'Enter a hostname such as relay.example.com, without a scheme, port, path, or wildcard.')).toLowerCase();
-    const upstream = await ask('Upstream HTTPS URL (for example https://api.example.com/v2): ',
-      (value) => buildUpstreamUrl(value, API_PREFIX, '') !== null,
-      'Enter a valid HTTPS URL without credentials, a query, or a fragment.');
+    const upstream = await askUpstreamUrl(ask);
     const allowedIps = await askAllowlist('Allowed caller IPs or CIDRs (comma-separated): ');
     const config = {
       name,
@@ -97,22 +125,9 @@ async function askForDeployment(dryRun, controller) {
     if (domain) config.routes = [{ pattern: domain, custom_domain: true }];
     if (dryRun) return { config };
 
-    const apiKey = await ask('Upstream Bearer API key (leave blank and press Enter to skip): ',
-      (value) => value === '' || validToken(value),
-      'Enter a token using printable ASCII characters without spaces.', true);
-    const authMode = apiKey ? 'bearer' : 'none';
+    const { apiKey, authMode, headers } = await askUpstreamAuth(ask);
     config.vars.UPSTREAM_AUTH_MODE = authMode;
 
-    const headers = new Map();
-    for (;;) {
-      const header = (await ask('Additional upstream header name (leave blank to finish): ',
-        (value) => value === '' || (isUpstreamHeaderName(value, authMode) && !headers.has(value.toLowerCase())),
-        'Enter a unique header name. Relay and connection headers are reserved. To set Authorization manually, skip Bearer auth.')).toLowerCase();
-      if (!header) break;
-      const value = await ask(`Value for ${header}: `, isUpstreamHeaderValue,
-        'Enter a single-line HTTP header value.', true);
-      headers.set(header, value);
-    }
     const proxyToken = await ask('Relay token (leave blank to generate one): ',
       (value) => value === '' || validToken(value), 'Enter a printable ASCII token without spaces.', true);
     const destination = domain || 'workers.dev';
@@ -124,7 +139,7 @@ async function askForDeployment(dryRun, controller) {
       config,
       secrets: {
         PROXY_TOKEN: proxyToken || randomBytes(32).toString('hex'),
-        UPSTREAM_HEADERS: JSON.stringify(Object.fromEntries(headers)),
+        UPSTREAM_HEADERS: headers,
         ...(apiKey ? { UPSTREAM_API_KEY: apiKey } : {}),
       },
       generatedToken: proxyToken === '',
@@ -132,25 +147,110 @@ async function askForDeployment(dryRun, controller) {
   });
 }
 
+async function chooseWorker(listWorkers, ask) {
+  let page = 1;
+  for (;;) {
+    const { names, hasNext } = await listWorkers(page);
+    if (!names.length && page === 1) throw new Error('No Workers found in this Cloudflare account. Deploy a relay first.');
+
+    const choices = new Map(names.map((name, index) => [String(index + 1), name]));
+    if (hasNext) choices.set('n', 'Next page');
+    if (page > 1) choices.set('p', 'Previous page');
+    choices.set('q', 'Cancel');
+    stdout.write(`\nWorkers (page ${page})\n${[...choices].map(([key, name]) => `  ${key}. ${name}`).join('\n')}\n`);
+    const selection = await ask('Select the Worker that hosts your relay: ',
+      (value) => choices.has(value), 'Enter a listed option.');
+    if (selection === 'q') return null;
+    if (selection === 'n') page++;
+    else if (selection === 'p') page--;
+    else return choices.get(selection);
+  }
+}
+
+async function chooseSettings(relay, { ask, askAllowlist }) {
+  const { env, name } = relay;
+  const authMode = env.UPSTREAM_AUTH_MODE?.text ?? 'bearer';
+  const supportsOptionalAuth = env.UPSTREAM_AUTH_MODE?.type === 'plain_text' || env.UPSTREAM_HEADERS?.type === 'secret_text';
+  const options = new Map([
+    ['1', 'Caller IP allowlist'],
+    ['2', 'Upstream HTTPS URL'],
+    ['3', supportsOptionalAuth ? 'Upstream authentication and headers' : 'Upstream Bearer API key'],
+    ...(supportsOptionalAuth ? [['4', 'Additional upstream headers']] : []),
+    ['5', 'Relay token'],
+    ['q', 'Cancel'],
+  ]);
+  stdout.write(`\nSettings for ${name}\n${[...options].map(([key, label]) => `  ${key}. ${label}`).join('\n')}\n`);
+  const choice = await ask('Select a setting: ', (value) => options.has(value), 'Enter a listed option.');
+  if (choice === 'q') return null;
+
+  const label = options.get(choice);
+  async function replacementAuth() {
+    const { apiKey, authMode: nextMode, headers } = await askUpstreamAuth(ask, supportsOptionalAuth);
+    return {
+      UPSTREAM_API_KEY: apiKey ? secretText(apiKey) : null,
+      ...(supportsOptionalAuth ? {
+        UPSTREAM_AUTH_MODE: plainText(nextMode), UPSTREAM_HEADERS: secretText(headers),
+      } : {}),
+    };
+  }
+
+  switch (choice) {
+    case '1': {
+      const allowedIps = await askAllowlist('New complete IP allowlist (comma-separated addresses or CIDRs): ');
+      return { label, changes: { ALLOWED_IPS: plainText(allowedIps) } };
+    }
+    case '2': {
+      const currentUrl = env.UPSTREAM_BASE_URL.text;
+      const previous = buildUpstreamUrl(currentUrl, API_PREFIX, '');
+      if (previous) stdout.write(`Current upstream: ${currentUrl}\n`);
+      const upstream = await askUpstreamUrl(ask);
+      const changes = { UPSTREAM_BASE_URL: plainText(upstream) };
+      if (!previous || new URL(previous).origin !== new URL(upstream).origin) {
+        stdout.write('Changing the upstream origin requires entering its authentication and headers again.\n');
+        Object.assign(changes, await replacementAuth());
+      }
+      return { label, changes };
+    }
+    case '3':
+      return { label, changes: await replacementAuth() };
+    case '4': {
+      const headers = await askUpstreamHeaders(ask, authMode);
+      return { label, changes: { UPSTREAM_HEADERS: secretText(headers) } };
+    }
+    case '5': {
+      const token = await ask('New relay token (leave blank to generate one): ',
+        (value) => value === '' || validToken(value), 'Enter a printable ASCII token without spaces.', true);
+      const generatedToken = token ? null : randomBytes(32).toString('hex');
+      return { label, changes: { PROXY_TOKEN: secretText(token || generatedToken) }, generatedToken };
+    }
+  }
+}
+
 async function configure(controller) {
-  const settings = await withPrompts(controller, async ({ ask, askWorkerName, askAllowlist, confirm }) => {
-    const name = await askWorkerName();
-    const allowedIps = await askAllowlist('New complete IP allowlist (comma-separated addresses or CIDRs): ');
+  const selection = await withPrompts(controller, async (prompts) => {
+    const { ask, confirm } = prompts;
     const accountId = process.env.CLOUDFLARE_ACCOUNT_ID || await ask('Cloudflare Account ID: ',
       (value) => accountIdPattern.test(value), 'Enter the 32-character account ID shown in Cloudflare.');
     const token = process.env.CLOUDFLARE_API_TOKEN || await ask('Cloudflare API token with Workers Scripts Write access: ',
       validToken, 'Enter a token using printable ASCII characters without spaces.', true);
     if (!accountIdPattern.test(accountId)) throw new Error('CLOUDFLARE_ACCOUNT_ID must contain 32 hexadecimal characters.');
     if (!validToken(token)) throw new Error('CLOUDFLARE_API_TOKEN must contain printable ASCII characters without spaces.');
-    const confirmed = await confirm(`Replace ALLOWED_IPS on "${name}" with ${allowedIps}?`);
-    return confirmed ? { name, allowedIps, accountId, token } : null;
+    const cloudflare = relayConfigurator({ accountId, token }, controller.signal);
+    const name = await chooseWorker(cloudflare.listWorkers, ask);
+    if (!name) return null;
+    const relay = await cloudflare.getRelay(name);
+    const settings = await chooseSettings(relay, prompts);
+    if (!settings || !await confirm(`Update ${settings.label.toLowerCase()} on "${name}"?`)) return null;
+    return { cloudflare, relay, settings };
   });
-  if (!settings) {
-    stdout.write('Configuration canceled at confirmation. No Cloudflare settings were changed.\n');
+  if (!selection) {
+    stdout.write('Configuration canceled.\n');
     return;
   }
-  const changed = await updateAllowlist(settings, controller.signal);
-  stdout.write(changed ? `Updated ALLOWED_IPS on "${settings.name}".\n` : 'ALLOWED_IPS already matches that list.\n');
+  const { cloudflare, relay, settings } = selection;
+  if (settings.generatedToken) stdout.write(`Save this relay token and send it as X-Proxy-Token: ${settings.generatedToken}\n`);
+  const changed = await cloudflare.updateRelay(relay, settings.changes);
+  stdout.write(changed ? `Updated ${settings.label.toLowerCase()} on "${relay.name}".\n` : 'The setting already has that value.\n');
 }
 
 async function deploy({ config, secrets, generatedToken }, signal) {
