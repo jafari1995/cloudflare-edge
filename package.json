@@ -1,6 +1,6 @@
 {
   "name": "cloudflare-edge",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Set up and deploy a server-to-server HTTPS API relay on Cloudflare Workers",
   "repository": {
     "type": "git",
@@ -19,7 +19,7 @@
     "deploy": "wrangler deploy",
     "dry-run": "wrangler deploy --dry-run",
     "test": "node --test test/*.test.js",
-    "check": "node --check bin/cloudflare-edge.js && node --check src/index.js && node --check src/relay.js && node --check src/handler.js && node --check test/relay.test.js",
+    "check": "node --check bin/cloudflare-edge.js && node --check bin/configure.js && node --check src/index.js && node --check src/relay.js && node --check src/handler.js && node --check test/relay.test.js && node --check test/configure.test.js",
     "secret:proxy": "wrangler secret put PROXY_TOKEN",
     "secret:api": "wrangler secret put UPSTREAM_API_KEY"
   },

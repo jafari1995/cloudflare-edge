@@ -15,13 +15,15 @@ Use Node.js 22.12 or later and run the command in an interactive terminal. Have 
 3. **Enter the upstream HTTPS URL.** Include its base path if it has one, such as `https://api.example.com/v2`.
 4. **Allow callers by IP.** Enter their public IPv4 or IPv6 addresses or CIDR ranges, separated by commas.
 5. **Set the credentials.** Enter the upstream API key. Leave the relay token blank to generate one, or enter your existing token to keep your callers working. Both prompts hide typed credentials. Save the generated relay token when the CLI displays it.
-6. **Confirm the deployment.** Wrangler uses your Cloudflare session or opens your browser to sign in. It prints the Worker URL after deploying.
+6. **Confirm the deployment.** Type `yes` and press Enter. Wrangler uses your Cloudflare session or opens your browser to sign in. It prints the Worker URL after deploying.
 
 To validate your settings and build the Worker without entering credentials or signing in, run:
 
 ```sh
 npx cloudflare-edge --dry-run
 ```
+
+If version `0.1.0` prints `Deployment canceled.` immediately after `[y/N]`, run it again and type `yes` at the final prompt. In that version, pressing Enter alone declines the deployment. If Wrangler has already started, check the message above the cancellation for the Cloudflare error or confirmation it stopped at.
 
 ## Use your own domain
 
@@ -77,6 +79,20 @@ Set the following bindings in your Worker's **Settings → Variables and Secrets
 | `ALLOWED_IPS` | Variable | Comma-separated public caller IPs or CIDRs. Empty lists, invalid entries, and `/0` ranges are rejected. |
 | `PROXY_TOKEN` | Secret | Shared token that callers send in `X-Proxy-Token`. Generate one with `openssl rand -hex 32`. |
 | `UPSTREAM_API_KEY` | Secret | Upstream credential sent as `Authorization: Bearer <key>`. |
+
+## Change the IP allowlist
+
+For a deployed relay, run:
+
+```sh
+npx cloudflare-edge configure
+```
+
+Enter the existing Worker name, the **complete replacement list** of public caller IPs or CIDRs, your Cloudflare Account ID, and a Cloudflare API token with **Workers Scripts Write** access to that account. The token prompt hides input. The command also accepts `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` from your environment.
+
+After you confirm, the command deploys a new version with the updated `ALLOWED_IPS` binding. It keeps the Worker code, hostname, upstream URL, and other bindings. The latest version must already be serving 100% of traffic. [Cloudflare Worker versions API](https://developers.cloudflare.com/api/workers/versions/latest/methods/edit/)
+
+You can also edit `ALLOWED_IPS` and the other relay settings from your Worker's **Settings → Variables and Secrets** in the Cloudflare dashboard.
 
 ## Run from the GitHub source
 
