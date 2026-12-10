@@ -8,25 +8,31 @@ npx cloudflare-edge
 
 Use Node.js 22.12 or later and run the command in an interactive terminal. Have a Cloudflare account with Workers access, the public outbound IP addresses of the servers that will call the relay, and any credentials your upstream API requires.
 
+Optional Bearer authentication and custom upstream headers require **`0.1.2` or later**. If npm installs `0.1.1`, which requires a Bearer token, [run the CLI from the GitHub source](#run-from-the-github-source) to use the newer prompts.
+
 ## Set up and deploy
 
 1. **Name the Worker.** Choose a new name for a new relay, or use the existing name to update a relay.
 2. **Choose the public hostname.** Leave it blank for a `workers.dev` address, or [use your own domain](#use-your-own-domain).
 3. **Enter the upstream HTTPS URL.** Include its base path if it has one, such as `https://api.example.com/v2`.
 4. **Allow callers by IP.** Enter their public IPv4 or IPv6 addresses or CIDR ranges, separated by commas.
-5. **Configure upstream authentication.** Enter a Bearer token if your API uses one, or leave it blank. Then [add any upstream headers](#upstream-authentication-and-headers) your API requires.
+5. **Configure upstream authentication.** Enter your Bearer token. With `0.1.2` or later, you can leave it blank and [add upstream headers](#upstream-authentication-and-headers) as needed.
 6. **Set the relay token.** Leave this prompt blank to generate a caller token, or enter your existing one. Save the generated token when the CLI displays it.
 7. **Confirm the deployment.** Type `yes` and press Enter. Wrangler uses your Cloudflare session or opens your browser to sign in. It prints the Worker URL after deploying.
 
-To validate your settings and build the Worker without entering credentials or signing in, run:
+To validate your inputs and build the Worker locally, run:
 
 ```sh
 npx cloudflare-edge --dry-run
 ```
 
+Cloudflare checks account access and custom-domain availability during deployment.
+
 If version `0.1.0` prints `Deployment canceled.` immediately after `[y/N]`, run it again and type `yes` at the final prompt. In that version, pressing Enter alone declines the deployment. If Wrangler has already started, check the message above the cancellation for the Cloudflare error or confirmation it stopped at.
 
 ## Upstream authentication and headers
+
+These options are available in `0.1.2` or later.
 
 - **Bearer token.** Enter the token at the first upstream authentication prompt. The Worker sends it as `Authorization: Bearer <token>`.
 - **API key header or another authorization scheme.** Leave the Bearer token blank. At the header prompts, enter a name such as `X-API-Key`, then its value. For an API that uses another `Authorization` scheme, enter `Authorization` as the header name and supply the full value, including the scheme.
@@ -87,9 +93,9 @@ Set the following bindings in your Worker's **Settings → Variables and Secrets
 | `UPSTREAM_BASE_URL` | Variable | Fixed HTTPS URL, including its base path if needed. Omit credentials, query strings, and fragments. |
 | `ALLOWED_IPS` | Variable | Comma-separated public caller IPs or CIDRs. Empty lists, invalid entries, and `/0` ranges are rejected. |
 | `PROXY_TOKEN` | Secret | Shared token that callers send in `X-Proxy-Token`. Generate one with `openssl rand -hex 32`. |
-| `UPSTREAM_AUTH_MODE` | Variable | Defaults to `bearer` for existing deployments. Set to `none` to skip automatic Bearer authorization. |
-| `UPSTREAM_API_KEY` | Secret | Required in `bearer` mode. Sent as `Authorization: Bearer <key>`. |
-| `UPSTREAM_HEADERS` | Secret | Optional JSON object with string values, such as `{"X-API-Key":"your-key","X-Api-Version":"2026-01"}`. Set `UPSTREAM_AUTH_MODE=none` to supply a manual `Authorization` header. Use `{}` to clear the extra headers. |
+| `UPSTREAM_AUTH_MODE` | Variable | Available in `0.1.2` or later. Defaults to `bearer`. Set to `none` to skip automatic Bearer authorization. |
+| `UPSTREAM_API_KEY` | Secret | Required in `bearer` mode and on `0.1.1`. Sent as `Authorization: Bearer <key>`. |
+| `UPSTREAM_HEADERS` | Secret | Available in `0.1.2` or later. Optional JSON object with string values, such as `{"X-API-Key":"your-key","X-Api-Version":"2026-01"}`. Set `UPSTREAM_AUTH_MODE=none` to supply a manual `Authorization` header. Use `{}` to clear the extra headers. |
 
 ## Change the IP allowlist
 
@@ -107,16 +113,31 @@ You can also edit `ALLOWED_IPS` and the other relay settings from your Worker's 
 
 ## Run from the GitHub source
 
-Clone this repository and run the interactive command from its root.
+Clone this repository and run the interactive CLI from its root.
 
 ```sh
+git clone https://github.com/jafari1995/cloudflare-edge.git
+cd cloudflare-edge
 npm ci
 node bin/cloudflare-edge.js
 ```
 
-To develop locally, run `npm test` and `npm run check`. Copy `.dev.vars.example` to `.dev.vars`, fill in your test settings, and run `npx wrangler dev --local-protocol https`. Use the HTTPS URL Wrangler prints and add `--insecure` to the example curl command for the local development certificate. Git ignores `.dev.vars`.
+For local development, copy `.dev.vars.example` to `.dev.vars` and fill in your test settings. Git ignores `.dev.vars`.
 
-For manual deployment, use `npx wrangler login`, `npm run dry-run`, and `npm run deploy`. You can set secrets in the dashboard or run `npm run secret:proxy` and `npm run secret:api`. To use a custom domain, set `workers_dev` to `false` and add your Custom Domain in `wrangler.jsonc`.
+```sh
+npm test
+npm run check
+npx wrangler dev --local-protocol https
+```
+
+Use the HTTPS address Wrangler prints. This example uses the default local port and `--insecure` for the local development certificate.
+
+```sh
+curl --insecure 'https://localhost:8787/api/v1/items' \
+  -H 'X-Proxy-Token: YOUR_LOCAL_RELAY_TOKEN'
+```
+
+For manual deployment, set your Worker name in `wrangler.jsonc`, then run `npx wrangler login`, `npm run dry-run`, and `npm run deploy`. Add the [Worker bindings](#add-the-relay-to-an-existing-worker) in the Cloudflare dashboard before sending traffic. For a custom domain, add the hostname to `routes` with `custom_domain: true` and set `workers_dev` to `false`.
 
 ## Relay behavior
 
