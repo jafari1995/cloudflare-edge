@@ -174,11 +174,13 @@ function headerNamesFromConnection(headers) {
   return extra;
 }
 
+function isBlockedRequestHeader(name) {
+  return ALWAYS_STRIP_REQUEST.has(name) || name.startsWith('cf-') || name.startsWith('x-forwarded-');
+}
+
 export function shouldStripRequestHeader(name, sourceHeaders) {
   const n = name.toLowerCase();
-  return ALWAYS_STRIP_REQUEST.has(n) ||
-    n.startsWith('cf-') ||
-    n.startsWith('x-forwarded-') ||
+  return isBlockedRequestHeader(n) ||
     headerNamesFromConnection(sourceHeaders).has(n) ||
     !ALLOWED_UPSTREAM_REQUEST_HEADERS.has(n);
 }
@@ -196,6 +198,46 @@ export function copyRequestHeaders(source) {
     if (!shouldStripRequestHeader(name, source)) out.append(name, value);
   }
   return out;
+}
+
+export function isUpstreamHeaderName(name, authMode) {
+  if (!name || /[^!#$%&'*+.^_\x60|~\da-z-]/i.test(name)) return false;
+  const lower = name.toLowerCase();
+  return lower === 'authorization' ? authMode === 'none' : !isBlockedRequestHeader(lower);
+}
+
+export function isUpstreamHeaderValue(value) {
+  return typeof value === 'string' && !/[^\t\x20-\x7e\x80-\xff]/.test(value);
+}
+
+export function buildUpstreamHeaders(env) {
+  const authMode = env.UPSTREAM_AUTH_MODE ?? 'bearer';
+  if (authMode !== 'bearer' && authMode !== 'none') return null;
+
+  let entries = {};
+  const raw = env.UPSTREAM_HEADERS;
+  if (raw !== undefined) {
+    if (typeof raw !== 'string') return null;
+    try {
+      entries = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return null;
+  }
+
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(entries)) {
+    if (!isUpstreamHeaderName(name, authMode) || !isUpstreamHeaderValue(value) || headers.has(name)) return null;
+    headers.set(name, value);
+  }
+
+  if (authMode === 'bearer') {
+    const key = env.UPSTREAM_API_KEY;
+    if (typeof key !== 'string' || !key.trim() || /[^\x20-\x7e\x80-\xff]/.test(key)) return null;
+    headers.set('Authorization', `Bearer ${key}`);
+  }
+  return headers;
 }
 
 export function copyResponseHeaders(source) {

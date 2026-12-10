@@ -35,8 +35,10 @@ export async function updateAllowlist({ accountId, name, token, allowedIps }, si
       deployed.versions[0].version_id !== latest.id) {
     throw new Error('The latest Worker version must be serving 100% of traffic before this command can update it. Check Deployments in the Cloudflare dashboard.');
   }
-  if (latest.env?.PROXY_TOKEN?.type !== 'secret_text' || latest.env?.UPSTREAM_API_KEY?.type !== 'secret_text') {
-    throw new Error('This Worker is missing the relay secrets PROXY_TOKEN and UPSTREAM_API_KEY. Check the Worker name and account.');
+  const upstreamAuthMode = latest.env?.UPSTREAM_AUTH_MODE?.text ?? 'bearer';
+  if (latest.env?.PROXY_TOKEN?.type !== 'secret_text' ||
+      (upstreamAuthMode !== 'none' && latest.env?.UPSTREAM_API_KEY?.type !== 'secret_text')) {
+    throw new Error('The Worker is missing PROXY_TOKEN or the API key required for Bearer auth. Check the Worker name and account.');
   }
   if (latest.env?.ALLOWED_IPS?.type === 'plain_text' && latest.env.ALLOWED_IPS.text === allowedIps) return false;
 

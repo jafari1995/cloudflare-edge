@@ -2,3 +2,5 @@ UPSTREAM_BASE_URL=https://api.example.com/v2
 ALLOWED_IPS=127.0.0.1,::1
 PROXY_TOKEN=replace-with-a-random-local-token
 UPSTREAM_API_KEY=replace-with-your-test-api-key
+UPSTREAM_AUTH_MODE=bearer
+UPSTREAM_HEADERS='{}'

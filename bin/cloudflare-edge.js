@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { stderr, stdin, stdout } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
-import { API_PREFIX, buildUpstreamUrl, parseAllowedIps } from '../src/relay.js';
+import { API_PREFIX, buildUpstreamUrl, isUpstreamHeaderName, isUpstreamHeaderValue, parseAllowedIps } from '../src/relay.js';
 import { updateAllowlist } from './configure.js';
 
 const require = createRequire(import.meta.url);
@@ -97,8 +97,22 @@ async function askForDeployment(dryRun, controller) {
     if (domain) config.routes = [{ pattern: domain, custom_domain: true }];
     if (dryRun) return { config };
 
-    const apiKey = await ask('Upstream bearer API key: ', validToken,
+    const apiKey = await ask('Upstream Bearer API key (leave blank to skip): ',
+      (value) => value === '' || validToken(value),
       'Enter a token using printable ASCII characters without spaces.', true);
+    const authMode = apiKey ? 'bearer' : 'none';
+    config.vars.UPSTREAM_AUTH_MODE = authMode;
+
+    const headers = new Map();
+    for (;;) {
+      const header = (await ask('Additional upstream header name (leave blank to finish): ',
+        (value) => value === '' || (isUpstreamHeaderName(value, authMode) && !headers.has(value.toLowerCase())),
+        'Enter a unique header name. Relay and connection headers are reserved. To set Authorization manually, skip Bearer auth.')).toLowerCase();
+      if (!header) break;
+      const value = await ask(`Value for ${header}: `, isUpstreamHeaderValue,
+        'Enter a single-line HTTP header value.', true);
+      headers.set(header, value);
+    }
     const proxyToken = await ask('Relay token (leave blank to generate one): ',
       (value) => value === '' || validToken(value), 'Enter a printable ASCII token without spaces.', true);
     const destination = domain || 'workers.dev';
@@ -108,7 +122,11 @@ async function askForDeployment(dryRun, controller) {
 
     return {
       config,
-      secrets: { PROXY_TOKEN: proxyToken || randomBytes(32).toString('hex'), UPSTREAM_API_KEY: apiKey },
+      secrets: {
+        PROXY_TOKEN: proxyToken || randomBytes(32).toString('hex'),
+        UPSTREAM_HEADERS: JSON.stringify(Object.fromEntries(headers)),
+        ...(apiKey ? { UPSTREAM_API_KEY: apiKey } : {}),
+      },
       generatedToken: proxyToken === '',
     };
   });

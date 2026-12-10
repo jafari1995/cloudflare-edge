@@ -72,6 +72,16 @@ test('configure skips an unchanged allowlist', async () => {
   assert.equal(calls.length, 2);
 });
 
+test('configure supports a Worker that skips Bearer authentication', async () => {
+  const { calls, api } = cloudflareMock({ latest: { ...existing, env: {
+    PROXY_TOKEN: { type: 'secret_text' },
+    UPSTREAM_AUTH_MODE: { type: 'plain_text', text: 'none' },
+    UPSTREAM_HEADERS: { type: 'secret_text' },
+  } } });
+  assert.equal(await updateAllowlist(settings, signal, api), true);
+  assert.equal(calls.at(-1).method, 'POST');
+});
+
 test('configure refuses to activate a staged or split-traffic version', async () => {
   for (const active of [
     { ...live, versions: [{ version_id: 'older-version', percentage: 100 }] },

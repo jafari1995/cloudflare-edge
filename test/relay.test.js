@@ -517,6 +517,50 @@ test('invalid upstream configurations and a missing upstream key never call fetc
   assert.equal(response.status, 503);
 });
 
+test('upstream authentication can be skipped without forwarding caller credentials', async () => {
+  const response = await handleRequest(apiRequest('/api/v1/items', {
+    headers: { Authorization: 'Bearer caller-token', 'X-API-Key': 'caller-key' },
+  }), { ...baseEnv, UPSTREAM_AUTH_MODE: 'none' }, {
+    fetch: async (_target, { headers }) => {
+      assert.equal(headers.get('Authorization'), null);
+      assert.equal(headers.get('X-API-Key'), null);
+      return new Response('ok');
+    },
+  });
+  assert.equal(response.status, 200);
+});
+
+test('fixed upstream headers work with Bearer or a manually configured authorization scheme', async () => {
+  for (const [mode, authorization] of [['bearer', 'Bearer sk_test_upstream_key'], ['none', 'Basic dGVzdDp0ZXN0']]) {
+    const fixedHeaders = { 'X-API-Key': 'configured-key', Accept: 'application/json' };
+    if (mode === 'none') fixedHeaders.Authorization = authorization;
+    const response = await handleRequest(apiRequest('/api/v1/items', {
+      headers: { Accept: 'text/plain', 'X-API-Key': 'caller-key' },
+    }), { ...baseEnv, UPSTREAM_AUTH_MODE: mode, UPSTREAM_HEADERS: JSON.stringify(fixedHeaders) }, {
+      fetch: async (_target, { headers }) => {
+        assert.equal(headers.get('Authorization'), authorization);
+        assert.equal(headers.get('X-API-Key'), 'configured-key');
+        assert.equal(headers.get('Accept'), 'application/json');
+        return new Response('ok');
+      },
+    });
+    assert.equal(response.status, 200);
+  }
+});
+
+test('malformed or conflicting upstream headers fail before fetch', async () => {
+  for (const UPSTREAM_HEADERS of [
+    '[]', '{', '{"Host":"example.com"}', '{"X-API-Key":12}', '{"X-Key":"a","x-key":"b"}',
+    '{"Authorization":"Basic example"}', JSON.stringify({ 'X-Key\n': 'value' }),
+    JSON.stringify({ 'X-Key': 'invalid\nvalue' }),
+  ]) {
+    const response = await handleRequest(apiRequest('/api/v1/items'), { ...baseEnv, UPSTREAM_HEADERS }, {
+      fetch: unexpectedFetch,
+    });
+    assert.equal(response.status, 503, UPSTREAM_HEADERS);
+  }
+});
+
 test('the gateway rejects inbound HTTP', async () => {
   const http = await handleRequest(new Request('http://gw.example/api/v1/accounts'), baseEnv, {
     fetch: unexpectedFetch,

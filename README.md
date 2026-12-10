@@ -6,7 +6,7 @@ Deploy a server-to-server HTTPS API relay to your Cloudflare account with one in
 npx cloudflare-edge
 ```
 
-Use Node.js 22.12 or later and run the command in an interactive terminal. Have a Cloudflare account with Workers access, an upstream API bearer token, and the public outbound IP addresses of the servers that will call the relay.
+Use Node.js 22.12 or later and run the command in an interactive terminal. Have a Cloudflare account with Workers access, the public outbound IP addresses of the servers that will call the relay, and any credentials your upstream API requires.
 
 ## Set up and deploy
 
@@ -14,8 +14,9 @@ Use Node.js 22.12 or later and run the command in an interactive terminal. Have 
 2. **Choose the public hostname.** Leave it blank for a `workers.dev` address, or [use your own domain](#use-your-own-domain).
 3. **Enter the upstream HTTPS URL.** Include its base path if it has one, such as `https://api.example.com/v2`.
 4. **Allow callers by IP.** Enter their public IPv4 or IPv6 addresses or CIDR ranges, separated by commas.
-5. **Set the credentials.** Enter the upstream API key. Leave the relay token blank to generate one, or enter your existing token to keep your callers working. Both prompts hide typed credentials. Save the generated relay token when the CLI displays it.
-6. **Confirm the deployment.** Type `yes` and press Enter. Wrangler uses your Cloudflare session or opens your browser to sign in. It prints the Worker URL after deploying.
+5. **Configure upstream authentication.** Enter a Bearer token if your API uses one, or leave it blank. Then [add any upstream headers](#upstream-authentication-and-headers) your API requires.
+6. **Set the relay token.** Leave this prompt blank to generate a caller token, or enter your existing one. Save the generated token when the CLI displays it.
+7. **Confirm the deployment.** Type `yes` and press Enter. Wrangler uses your Cloudflare session or opens your browser to sign in. It prints the Worker URL after deploying.
 
 To validate your settings and build the Worker without entering credentials or signing in, run:
 
@@ -24,6 +25,14 @@ npx cloudflare-edge --dry-run
 ```
 
 If version `0.1.0` prints `Deployment canceled.` immediately after `[y/N]`, run it again and type `yes` at the final prompt. In that version, pressing Enter alone declines the deployment. If Wrangler has already started, check the message above the cancellation for the Cloudflare error or confirmation it stopped at.
+
+## Upstream authentication and headers
+
+- **Bearer token.** Enter the token at the first upstream authentication prompt. The Worker sends it as `Authorization: Bearer <token>`.
+- **API key header or another authorization scheme.** Leave the Bearer token blank. At the header prompts, enter a name such as `X-API-Key`, then its value. For an API that uses another `Authorization` scheme, enter `Authorization` as the header name and supply the full value, including the scheme.
+- **Upstream without authentication.** Leave the Bearer token blank and press Enter at the header-name prompt to finish.
+
+Add headers one at a time. Press Enter at the next header-name prompt when you’re done. You can also add headers alongside Bearer authentication. Enter each header name once. The CLI hides token and header values and stores them as Worker secrets. Callers still use `X-Proxy-Token` to authenticate to the relay.
 
 ## Use your own domain
 
@@ -53,7 +62,7 @@ curl 'https://your-worker.your-subdomain.workers.dev/api/v1/items?limit=10' \
   -H 'X-Proxy-Token: YOUR_RELAY_TOKEN'
 ```
 
-With `https://api.example.com/v2` as the upstream, this request goes to `https://api.example.com/v2/items?limit=10`. The relay replaces the inbound `/api/v1` prefix with the upstream base path and forwards the query. If the upstream URL has no base path, `/api/v1` maps to `/`. The relay adds the upstream bearer credential to the forwarded request.
+With `https://api.example.com/v2` as the upstream, this request goes to `https://api.example.com/v2/items?limit=10`. The relay replaces the inbound `/api/v1` prefix with the upstream base path and forwards the query. If the upstream URL has no base path, `/api/v1` maps to `/`. The relay adds any configured upstream authentication and headers.
 
 ## Add the relay to an existing Worker
 
@@ -78,7 +87,9 @@ Set the following bindings in your Worker's **Settings → Variables and Secrets
 | `UPSTREAM_BASE_URL` | Variable | Fixed HTTPS URL, including its base path if needed. Omit credentials, query strings, and fragments. |
 | `ALLOWED_IPS` | Variable | Comma-separated public caller IPs or CIDRs. Empty lists, invalid entries, and `/0` ranges are rejected. |
 | `PROXY_TOKEN` | Secret | Shared token that callers send in `X-Proxy-Token`. Generate one with `openssl rand -hex 32`. |
-| `UPSTREAM_API_KEY` | Secret | Upstream credential sent as `Authorization: Bearer <key>`. |
+| `UPSTREAM_AUTH_MODE` | Variable | Defaults to `bearer` for existing deployments. Set to `none` to skip automatic Bearer authorization. |
+| `UPSTREAM_API_KEY` | Secret | Required in `bearer` mode. Sent as `Authorization: Bearer <key>`. |
+| `UPSTREAM_HEADERS` | Secret | Optional JSON object with string values, such as `{"X-API-Key":"your-key","X-Api-Version":"2026-01"}`. Set `UPSTREAM_AUTH_MODE=none` to supply a manual `Authorization` header. Use `{}` to clear the extra headers. |
 
 ## Change the IP allowlist
 
@@ -109,7 +120,7 @@ For manual deployment, use `npx wrangler login`, `npm run dry-run`, and `npm run
 
 ## Relay behavior
 
-The relay checks the caller token and Cloudflare’s `CF-Connecting-IP` header. It forwards the request method, body, and the `Accept`, `Content-Type`, and `Content-Encoding` headers. Upstream responses stream back with their status and applicable headers such as `Retry-After`. The relay strips cookies and connection-specific headers and returns redirects to the caller.
+The relay checks the caller token and Cloudflare’s `CF-Connecting-IP` header. It forwards the request method, body, and the client’s `Accept`, `Content-Type`, and `Content-Encoding` headers. A configured header takes precedence over a client header with the same name. The relay reserves headers such as `Host`, `Connection`, `Cookie`, and `X-Proxy-Token`. Upstream responses stream back with their status and applicable headers such as `Retry-After`. The relay strips cookies and connection-specific response headers and returns redirects to the caller.
 
 The request body limit is 10 MiB and the upstream timeout is 25 seconds. Browser CORS preflight returns `405` on API paths. Relay-generated errors include an `error.code` and `error.message` in the JSON body.
 

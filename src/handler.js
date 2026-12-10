@@ -1,6 +1,7 @@
 export { jsonError } from './relay.js';
 import {
   UPSTREAM_TIMEOUT_MS,
+  buildUpstreamHeaders,
   buildUpstreamUrl,
   contentLengthExceeds,
   copyRequestHeaders,
@@ -88,7 +89,8 @@ async function proxyApi(request, env, path, search, doFetch) {
   }
 
   const target = buildUpstreamUrl(env.UPSTREAM_BASE_URL, path, search);
-  if (!target || typeof env.UPSTREAM_API_KEY !== 'string' || !env.UPSTREAM_API_KEY.trim()) {
+  const upstreamHeaders = buildUpstreamHeaders(env);
+  if (!target || !upstreamHeaders) {
     return jsonError(503, 'misconfigured', 'Relay upstream is not configured correctly.');
   }
   if (contentLengthExceeds(request.headers)) {
@@ -110,7 +112,7 @@ async function proxyApi(request, env, path, search, doFetch) {
   }
 
   const headers = copyRequestHeaders(request.headers);
-  headers.set('Authorization', `Bearer ${env.UPSTREAM_API_KEY}`);
+  for (const [name, value] of upstreamHeaders) headers.set(name, value);
 
   const init = {
     method: request.method,
