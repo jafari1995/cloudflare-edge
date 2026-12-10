@@ -99,13 +99,17 @@ Set the following bindings in your Worker's **Settings → Variables and Secrets
 
 ## Manage an existing relay
 
-Use the configuration menu in `0.1.3` or later. Run `npx cloudflare-edge@0.1.3 configure` once that version is available on npm. To use it from a [GitHub checkout](#run-from-the-github-source), run:
+Use the configuration menu in `0.1.3` or later. Run `npx cloudflare-edge configure`, or run it from a [GitHub checkout](#run-from-the-github-source):
 
 ```sh
 node bin/cloudflare-edge.js configure
 ```
 
-Enter your Cloudflare Account ID and a Cloudflare API token with **Workers Scripts Write** access to that account. You can also set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in your environment. Choose your relay's Worker from the account list, then select a setting:
+Starting with `0.1.4`, `configure` reuses your Wrangler sign-in or opens your browser when you need to sign in. It selects a single Cloudflare account automatically and lets you choose if you have several. [Wrangler authentication](https://developers.cloudflare.com/workers/wrangler/commands/general/#auth-token)
+
+If you already use an API token with **Workers Scripts Write** access, set `CLOUDFLARE_API_TOKEN` in your environment. Set `CLOUDFLARE_ACCOUNT_ID` to select an account directly. The CLI asks for an account ID if Wrangler cannot list accounts. In `0.1.3`, the menu asks for both values unless they are set in your environment.
+
+Choose your relay's Worker from the account list, then select a setting:
 
 - **Caller IP allowlist.** Enter the complete replacement list of public IPs or CIDR ranges.
 - **Upstream HTTPS URL.** When changing the origin, enter the new API's credentials and headers so the old credentials stay with the old origin.

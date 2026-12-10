@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -9,10 +9,12 @@ import { dirname, join } from 'node:path';
 import { stderr, stdin, stdout } from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
+import { promisify, stripVTControlCharacters } from 'node:util';
 import { API_PREFIX, buildUpstreamUrl, isUpstreamHeaderName, isUpstreamHeaderValue, parseAllowedIps } from '../src/relay.js';
 import { relayConfigurator } from './configure.js';
 
 const require = createRequire(import.meta.url);
+const execFileAsync = promisify(execFile);
 const usage = `Usage: npx cloudflare-edge [--dry-run]
        npx cloudflare-edge configure
 
@@ -24,6 +26,66 @@ const accountIdPattern = /^[a-f0-9]{32}$/i;
 const validToken = (value) => /^[!-~]+$/.test(value);
 const plainText = (text) => ({ type: 'plain_text', text });
 const secretText = (text) => ({ type: 'secret_text', text });
+
+function wranglerPath() {
+  const manifest = require.resolve('wrangler/package.json');
+  return join(dirname(manifest), require(manifest).bin.wrangler);
+}
+
+function wranglerEnv() {
+  return { ...process.env, WRANGLER_WRITE_LOGS: 'false', WRANGLER_LOG_SANITIZE: 'true' };
+}
+
+function runWrangler(args, { cwd, signal, env = wranglerEnv() }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [wranglerPath(), ...args], { cwd, env, signal, stdio: 'inherit' });
+    let error;
+    child.once('error', (err) => { error = err; });
+    child.once('close', (code, exitSignal) => {
+      if (error) reject(error);
+      else if (code === 0) resolve();
+      else reject(new Error(`Wrangler exited with ${exitSignal ?? code}. See its output above for the cause.`));
+    });
+  });
+}
+
+async function wranglerJson(args, cwd, signal, options = {}) {
+  try {
+    const { stdout: output } = await execFileAsync(process.execPath, [wranglerPath(), ...args, '--json'], {
+      cwd, env: wranglerEnv(), signal, timeout: 30_000,
+    });
+    return JSON.parse(output);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (options.allowSignedOut && error.stderr?.includes('Not logged in. Please run')) return null;
+    if (options.allowUnavailable) return null;
+    throw new Error(`Could not read Wrangler's ${options.label}. Run npm exec --package wrangler -- wrangler login and try again.`);
+  }
+}
+
+async function cloudflareToken(directory, signal) {
+  const fromEnv = process.env.CLOUDFLARE_API_TOKEN;
+  if (fromEnv) {
+    if (!validToken(fromEnv)) throw new Error('CLOUDFLARE_API_TOKEN must contain printable ASCII characters without spaces.');
+    return fromEnv;
+  }
+
+  const args = ['auth', 'token'];
+  const options = { label: 'Cloudflare session', allowSignedOut: true };
+  let credentials = await wranglerJson(args, directory, signal, options);
+  if (!credentials) {
+    stdout.write('Sign in to Cloudflare in your browser.\n');
+    await runWrangler(['login'], { cwd: directory, signal });
+    credentials = await wranglerJson(args, directory, signal, options);
+  }
+  if (credentials?.type === 'api_key') {
+    throw new Error('Configure supports Wrangler OAuth or CLOUDFLARE_API_TOKEN. Unset CLOUDFLARE_API_KEY and CLOUDFLARE_EMAIL to sign in through Wrangler.');
+  }
+  if (typeof credentials?.token !== 'string' || !validToken(credentials.token)) {
+    throw new Error('Wrangler did not return a Cloudflare session. Complete browser sign-in and run configure again.');
+  }
+  return credentials.token;
+}
 
 function validHostname(value) {
   if (value === '') return true;
@@ -227,14 +289,46 @@ async function chooseSettings(relay, { ask, askAllowlist }) {
 }
 
 async function configure(controller) {
+  const configuredAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
+  if (configuredAccount && !accountIdPattern.test(configuredAccount)) {
+    throw new Error('CLOUDFLARE_ACCOUNT_ID must contain 32 hexadecimal characters.');
+  }
+  const directory = await mkdtemp(join(tmpdir(), 'cloudflare-edge-'));
+  let token;
+  let accounts = [];
+  try {
+    token = await cloudflareToken(directory, controller.signal);
+    if (!configuredAccount) {
+      const identity = await wranglerJson(['whoami'], directory, controller.signal, { allowUnavailable: true });
+      if (Array.isArray(identity?.accounts)) {
+        accounts = identity.accounts.filter((account) => typeof account?.id === 'string' && accountIdPattern.test(account.id));
+      }
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  }
+
   const selection = await withPrompts(controller, async (prompts) => {
     const { ask, confirm } = prompts;
-    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID || await ask('Cloudflare Account ID: ',
-      (value) => accountIdPattern.test(value), 'Enter the 32-character account ID shown in Cloudflare.');
-    const token = process.env.CLOUDFLARE_API_TOKEN || await ask('Cloudflare API token with Workers Scripts Write access: ',
-      validToken, 'Enter a token using printable ASCII characters without spaces.', true);
-    if (!accountIdPattern.test(accountId)) throw new Error('CLOUDFLARE_ACCOUNT_ID must contain 32 hexadecimal characters.');
-    if (!validToken(token)) throw new Error('CLOUDFLARE_API_TOKEN must contain printable ASCII characters without spaces.');
+    let accountId = configuredAccount || accounts[0]?.id;
+    if (!configuredAccount && accounts.length > 1) {
+      const choices = new Map(accounts.map((account, index) => [String(index + 1), account]));
+      stdout.write('\nCloudflare accounts\n');
+      for (const [option, account] of choices) {
+        const label = typeof account.name === 'string' ? stripVTControlCharacters(account.name).replace(/[\r\n]/g, ' ') : '';
+        stdout.write(`  ${option}. ${label || account.id}\n`);
+      }
+      stdout.write('  q. Cancel\n');
+      const option = await ask('Select a Cloudflare account: ', (value) => choices.has(value) || value === 'q', 'Enter a listed option.');
+      if (option === 'q') return null;
+      accountId = choices.get(option).id;
+    }
+    if (!accountId) {
+      stdout.write('Wrangler could not list your accounts. You can enter the account ID directly.\n');
+      accountId = await ask('Cloudflare Account ID (or q to cancel): ',
+        (value) => accountIdPattern.test(value) || value === 'q', 'Enter the 32-character account ID shown in Cloudflare, or q.');
+      if (accountId === 'q') return null;
+    }
     const cloudflare = relayConfigurator({ accountId, token }, controller.signal);
     const name = await chooseWorker(cloudflare.listWorkers, ask);
     if (!name) return null;
@@ -254,8 +348,6 @@ async function configure(controller) {
 }
 
 async function deploy({ config, secrets, generatedToken }, signal) {
-  const wranglerPackage = require.resolve('wrangler/package.json');
-  const wranglerBin = join(dirname(wranglerPackage), require(wranglerPackage).bin.wrangler);
   const directory = await mkdtemp(join(tmpdir(), 'cloudflare-edge-'));
   try {
     const outputFile = join(directory, 'wrangler-output.jsonl');
@@ -272,26 +364,9 @@ async function deploy({ config, secrets, generatedToken }, signal) {
       }
     } else args.push('--dry-run');
     signal.throwIfAborted();
-    const exit = await new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [wranglerBin, ...args], {
-        cwd: directory,
-        env: {
-          ...process.env,
-          WRANGLER_WRITE_LOGS: 'false',
-          WRANGLER_LOG_SANITIZE: 'true',
-          WRANGLER_OUTPUT_FILE_PATH: outputFile,
-        },
-        signal,
-        stdio: 'inherit',
-      });
-      let error;
-      child.once('error', (err) => { error = err; });
-      child.once('close', (code, exitSignal) => {
-        if (error) reject(error);
-        else resolve(exitSignal ?? code);
-      });
+    await runWrangler(args, {
+      cwd: directory, signal, env: { ...wranglerEnv(), WRANGLER_OUTPUT_FILE_PATH: outputFile },
     });
-    if (exit !== 0) throw new Error(`Wrangler exited with ${exit}. See its error above for the cause.`);
     if (secrets) {
       const output = await readFile(outputFile, 'utf8').catch((err) => {
         if (err.code === 'ENOENT') return '';
